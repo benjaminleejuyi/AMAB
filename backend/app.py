@@ -460,6 +460,44 @@ def add_official_reply(args: dict, caller_ids: list[str], organisation_admin: bo
     return _public(result["Attributes"])
 
 
+def mark_question_answered(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
+    board_id, question_id = args["boardId"], args["questionId"]
+    _require_board_role(board_id, caller_ids, organisation_admin=organisation_admin)
+    question = _find_question(board_id, question_id)
+    if question["status"] in {"ANSWERED", "ARCHIVED"}:
+        raise ValueError("Question is already closed")
+    result = table.update_item(
+        Key={"PK": question["PK"], "SK": question["SK"]},
+        UpdateExpression="SET #status = :answered, updatedAt = :now",
+        ExpressionAttributeNames={"#status": "status"},
+        ExpressionAttributeValues={":answered": "ANSWERED", ":archived": "ARCHIVED", ":now": _now()},
+        ConditionExpression="#status <> :answered AND #status <> :archived",
+        ReturnValues="ALL_NEW",
+    )
+    return _public(result["Attributes"])
+
+
+def update_question_category(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
+    board_id, question_id = args["boardId"], args["questionId"]
+    category = (args.get("category") or "").strip()
+    if not category or len(category) > 40:
+        raise ValueError("Category must be between 1 and 40 characters")
+    _require_board_role(board_id, caller_ids, organisation_admin=organisation_admin)
+    board = _get_board(board_id)
+    if category not in board.get("categories", []):
+        raise ValueError("Category is not enabled on this board")
+    question = _find_question(board_id, question_id)
+    if question.get("category") == category:
+        return _public(question)
+    result = table.update_item(
+        Key={"PK": question["PK"], "SK": question["SK"]},
+        UpdateExpression="SET category = :category, updatedAt = :now",
+        ExpressionAttributeValues={":category": category, ":now": _now()},
+        ReturnValues="ALL_NEW",
+    )
+    return _public(result["Attributes"])
+
+
 def delete_question(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
     board_id, question_id = args["boardId"], args["questionId"]
     _require_board_role(board_id, caller_ids, organisation_admin=organisation_admin)
@@ -528,6 +566,8 @@ def handler(event: dict, _context: object) -> dict:
         "createQuestion": lambda: create_question(args, user_id, authenticated, organisation_admin, caller_ids),
         "castVote": lambda: cast_vote(args, user_id), "addComment": lambda: add_comment(args, user_id),
         "addOfficialReply": lambda: add_official_reply(args, caller_ids, organisation_admin, author_name),
+        "markQuestionAnswered": lambda: mark_question_answered(args, caller_ids, organisation_admin),
+        "updateQuestionCategory": lambda: update_question_category(args, caller_ids, organisation_admin),
         "deleteQuestion": lambda: delete_question(args, caller_ids, organisation_admin),
         "selectQuestion": lambda: select_question(args, caller_ids, organisation_admin),
         "assignModerator": lambda: assign_moderator(args, caller_ids, organisation_admin),
