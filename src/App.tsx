@@ -5,7 +5,7 @@ import {
   Send, Settings, Share2, ShieldCheck, Sparkles, Trash2, UserCog, X,
 } from 'lucide-react'
 import type { Question, QuestionCategory } from './types'
-import { addOfficialReply, commentOnQuestion, completeNewPassword, createBoard, deleteBoard, deleteQuestion, getBoard, getMySettings, getOrganizationSettings, getParticipantId, getQuestions, inviteOrganizationUser, inviteUser, listBoards, listUsers, NewPasswordRequiredError, postQuestion, presentQuestion, readSession, saveBoard, saveMySettings, saveOrganizationSettings, setUserAdmin, setUserModerator, signIn, signOut, voteQuestion, type AuthSession, type BoardSummary, type OrganizationUser, type PersistedQuestion } from './auth'
+import { addOfficialReply, commentOnQuestion, completeNewPassword, createBoard, deleteBoard, deleteQuestion, getBoard, getMySettings, getOrganizationSettings, getParticipantId, getQuestions, inviteOrganizationUser, inviteUser, listBoards, listUsers, markQuestionAnswered, NewPasswordRequiredError, postQuestion, presentQuestion, readSession, saveBoard, saveMySettings, saveOrganizationSettings, setUserAdmin, setUserModerator, signIn, signOut, updateQuestionCategory, voteQuestion, type AuthSession, type BoardSummary, type OrganizationUser, type PersistedQuestion } from './auth'
 import { downloadBoardReport, type ReportOptions } from './pdf'
 import { qrSvg } from './qr'
 import { initialQuestions } from './data'
@@ -15,16 +15,19 @@ import { formatRelativeTime } from './time'
 type SortMode = 'Top' | 'Newest' | 'Oldest'
 
 const defaultCategories: QuestionCategory[] = ['Strategy', 'Product', 'Culture', 'People']
-const BOARD_POLL_MS = 8_000
+const BOARD_POLL_MS = 5_000
 const cloneDemoQuestions = () => initialQuestions.map(question => ({ ...question, comments: question.comments.map(comment => ({ ...comment })), createdAt: Date.now() - question.createdAt * 60_000 }))
 
-function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onOfficialReply, onDelete }: {
+function QuestionCard({ question, categories, canModerate, onVote, onPresent, onComment, onOfficialReply, onMarkAnswered, onRecategorize, onDelete }: {
   question: Question
+  categories: QuestionCategory[]
   canModerate: boolean
   onVote: (id: string, vote: -1 | 1) => void
   onPresent: (id: string) => void
   onComment: (id: string, body: string) => void
   onOfficialReply: (id: string, body: string) => void
+  onMarkAnswered: (id: string) => void
+  onRecategorize: (id: string, category: string) => void
   onDelete: (id: string) => void
 }) {
   const [commentsOpen, setCommentsOpen] = useState(false)
@@ -33,6 +36,7 @@ function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onO
   const [reply, setReply] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
   const score = question.upvotes - question.downvotes
+  const categoryOptions = categories.includes(question.category) ? categories : [question.category, ...categories]
 
   const submitComment = () => {
     if (!comment.trim()) return
@@ -44,10 +48,11 @@ function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onO
     <article className={`question-card ${question.status === 'Selected' ? 'is-selected' : ''}`}>
       {question.status === 'Selected' && <div className="live-label"><span /> Live now</div>}
       <div className="card-topline">
-        <span className={`category category-${question.category.toLowerCase()}`}>{question.category}</span>
+        {canModerate ? <label className={`category-edit category-${question.category.toLowerCase()}`}><span className="visually-hidden">Category</span><select aria-label="Question category" value={question.category} onChange={event => onRecategorize(question.id, event.target.value)}>{categoryOptions.map(item => <option key={item} value={item}>{item}</option>)}</select></label> : <span className={`category category-${question.category.toLowerCase()}`}>{question.category}</span>}
         {canModerate ? <div className="question-menu">
           <button className="icon-button" aria-label="Question options" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><MoreHorizontal size={19} /></button>
           {menuOpen && <div className="question-menu-panel" role="menu">
+            {question.status !== 'Answered' && <button role="menuitem" onClick={() => { setMenuOpen(false); onMarkAnswered(question.id) }}><Check size={15} /> Mark as answered</button>}
             {question.status !== 'Answered' && <button role="menuitem" onClick={() => { setMenuOpen(false); setReplyOpen(true) }}><ShieldCheck size={15} /> Official reply</button>}
             <button role="menuitem" className="danger" onClick={() => { setMenuOpen(false); onDelete(question.id) }}><Trash2 size={15} /> Delete question</button>
           </div>}
@@ -60,6 +65,7 @@ function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onO
       </div>
 
       {question.officialReply && <section className="official-reply"><div><ShieldCheck size={16} /> Official reply</div><p>{question.officialReply.body}</p><small>{question.officialReply.author} · {question.officialReply.time}</small><span className="reply-closed"><LockKeyhole size={12} /> This question is closed</span></section>}
+      {question.status === 'Answered' && !question.officialReply && <p className="closed-note answered-only"><LockKeyhole size={14} /> Marked as answered · voting and comments are closed</p>}
 
       <div className="card-actions">
         <div className="vote-group" aria-label={`${score} net votes`}>
@@ -77,6 +83,7 @@ function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onO
         {canModerate && <button className="present-button" onClick={() => onPresent(question.id)}>
           <Presentation size={17} /> Present
         </button>}
+        {canModerate && question.status !== 'Answered' && <button className="mark-answered-button" onClick={() => onMarkAnswered(question.id)}><Check size={16} /> Mark as answered</button>}
         {canModerate && question.status !== 'Answered' && <button className="official-reply-button" onClick={() => setReplyOpen(!replyOpen)}><ShieldCheck size={16} /> Official reply</button>}
       </div>
 
@@ -140,7 +147,7 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
       if (cancelled) return
       setBoardTitle(board.title)
       setBoardCategories(board.categories)
-      setNewCategory(board.categories[0] || 'General')
+      if (!quiet) setNewCategory(board.categories[0] || 'General')
       setCanModerate(Boolean(board.canModerate) || sessionIsAdmin)
       mergeQuestions(items)
       setLiveSync(true)
@@ -150,12 +157,19 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
       if (!quiet) setBoardError(reason instanceof Error ? reason.message : 'Could not load this board.')
       setLiveSync(false)
     })
-    loadBoard()
-    const timer = window.setInterval(() => {
+    const pollIfVisible = () => {
       if (document.visibilityState === 'hidden') return
       loadBoard(true)
-    }, BOARD_POLL_MS)
-    return () => { cancelled = true; window.clearInterval(timer) }
+    }
+    loadBoard()
+    const timer = window.setInterval(pollIfVisible, BOARD_POLL_MS)
+    const onVisibility = () => { if (document.visibilityState === 'visible') loadBoard(true) }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [boardId, isDemo, session?.idToken, sessionIsAdmin])
 
   const visibleQuestions = useMemo(() => questions
@@ -198,6 +212,31 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
       const saved = await addOfficialReply(boardId, id, body, session.idToken)
       setQuestions(current => current.map(item => item.id === id ? { ...item, status: 'Answered', officialReply: saved.officialReply ? { body: saved.officialReply.body, author: saved.officialReply.authorDisplayName, time: formatRelativeTime(Date.parse(saved.officialReply.createdAt) || Date.now()) } : undefined } : item))
     } catch (reason) { setBoardError(reason instanceof Error ? reason.message : 'Could not save the official reply.') }
+  }
+
+  const closeAsAnswered = async (id: string) => {
+    if (isDemo) { setQuestions(current => current.map(item => item.id === id ? { ...item, status: 'Answered' } : item)); return }
+    if (!session) { setBoardError('Sign in as an administrator or moderator to mark questions answered.'); return }
+    try {
+      await markQuestionAnswered(boardId, id, session.idToken)
+      setQuestions(current => current.map(item => item.id === id ? { ...item, status: 'Answered' } : item))
+      setBoardError('')
+    } catch (reason) { setBoardError(reason instanceof Error ? reason.message : 'Could not mark the question as answered.') }
+  }
+
+  const changeCategory = async (id: string, nextCategory: string) => {
+    const currentQuestion = questions.find(item => item.id === id)
+    if (!currentQuestion || currentQuestion.category === nextCategory) return
+    if (isDemo) { setQuestions(current => current.map(item => item.id === id ? { ...item, category: nextCategory } : item)); return }
+    if (!session) { setBoardError('Sign in as an administrator or moderator to change categories.'); return }
+    setQuestions(current => current.map(item => item.id === id ? { ...item, category: nextCategory } : item))
+    try {
+      await updateQuestionCategory(boardId, id, nextCategory, session.idToken)
+      setBoardError('')
+    } catch (reason) {
+      setQuestions(current => current.map(item => item.id === id ? { ...item, category: currentQuestion.category } : item))
+      setBoardError(reason instanceof Error ? reason.message : 'Could not update the category.')
+    }
   }
 
   const removeQuestion = async () => {
@@ -266,7 +305,7 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
 
         <section className="content-heading"><div><h2>Questions</h2><span>{visibleQuestions.length} of {questions.length}</span></div><span className={`live-update ${liveSync ? '' : 'is-offline'}`}><i /> {liveSync ? 'Live updates on' : 'Live updates paused'}</span></section>
         <section className="question-list">
-          {visibleQuestions.map(question => <QuestionCard key={question.id} question={question} canModerate={canModerate} onVote={vote} onPresent={startPresentation} onComment={addComment} onOfficialReply={postOfficialReply} onDelete={id => { setQuestionToDelete(questions.find(item => item.id === id) || null); setDeleteQuestionStatus('') }} />)}
+          {visibleQuestions.map(question => <QuestionCard key={question.id} question={question} categories={boardCategories} canModerate={canModerate} onVote={vote} onPresent={startPresentation} onComment={addComment} onOfficialReply={postOfficialReply} onMarkAnswered={closeAsAnswered} onRecategorize={changeCategory} onDelete={id => { setQuestionToDelete(questions.find(item => item.id === id) || null); setDeleteQuestionStatus('') }} />)}
           {visibleQuestions.length === 0 && <div className="empty"><Search size={28} /><h3>No questions found</h3><p>Try a different search or category.</p></div>}
         </section>
       </main>

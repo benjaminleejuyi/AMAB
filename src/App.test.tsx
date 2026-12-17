@@ -15,6 +15,8 @@ describe('AMA board', () => {
           : query.includes('mutation Post') ? { createQuestion: { ...question, id: 'new-question', body: JSON.parse(String(options.body)).variables.input.body } }
             : query.includes('mutation Present') ? { selectQuestion: { id: 'all-company', presentedQuestionId: 'q1' } }
               : query.includes('mutation OfficialReply') ? { addOfficialReply: { id: 'q1', status: 'ANSWERED', officialReply: { body: JSON.parse(String(options.body)).variables.input.body, authorDisplayName: 'admin@example.com', createdAt: new Date().toISOString() } } }
+              : query.includes('mutation MarkAnswered') ? { markQuestionAnswered: { id: JSON.parse(String(options.body)).variables.questionId, boardId: 'all-company', status: 'ANSWERED' } }
+              : query.includes('mutation UpdateCategory') ? { updateQuestionCategory: { id: JSON.parse(String(options.body)).variables.questionId, boardId: 'all-company', category: JSON.parse(String(options.body)).variables.category, status: 'OPEN' } }
               : query.includes('mutation DeleteQuestion') ? { deleteQuestion: { id: JSON.parse(String(options.body)).variables.questionId, boardId: 'all-company', status: 'OPEN' } }
               : query.includes('query ListBoards') ? { listBoards: [] }
                 : query.includes('query ListUsers') ? { listUsers: [{ userId: 'admin-id', email: 'admin@example.com', status: 'CONFIRMED', enabled: true, isAdmin: true, moderatedBoardIds: [] }, { userId: 'member-id', email: 'member@example.com', status: 'FORCE_CHANGE_PASSWORD', enabled: true, isAdmin: false, moderatedBoardIds: ['all-company'] }] }
@@ -28,7 +30,7 @@ describe('AMA board', () => {
     window.scrollTo = vi.fn()
     sessionStorage.clear()
   })
-  afterEach(cleanup)
+  afterEach(() => { cleanup(); vi.useRealTimers() })
 
   it('shows a product landing page at the root', () => {
     render(<App />)
@@ -104,6 +106,42 @@ describe('AMA board', () => {
     expect(screen.getByText('Leadership has approved the proposal.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Unanswered' }))
     expect(screen.queryByText('Leadership has approved the proposal.')).not.toBeInTheDocument()
+  })
+
+  it('lets an administrator mark a question answered without an official reply', async () => {
+    window.history.replaceState({}, '', '/boards/all-company')
+    sessionStorage.setItem('ama-board-session', JSON.stringify({ accessToken: 'access', idToken, email: 'admin@example.com', groups: ['Admins'] }))
+    render(<App />)
+    fireEvent.click(await screen.findByRole('button', { name: /^mark as answered$/i }))
+    expect(await screen.findByText(/marked as answered/i)).toBeInTheDocument()
+    expect(vi.mocked(fetch).mock.calls.some(([, options]) => String(options?.body).includes('mutation MarkAnswered'))).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Archived' }))
+    expect(screen.getByText(/marked as answered/i)).toBeInTheDocument()
+  })
+
+  it('lets an administrator recategorize a question', async () => {
+    window.history.replaceState({}, '', '/boards/all-company')
+    sessionStorage.setItem('ama-board-session', JSON.stringify({ accessToken: 'access', idToken, email: 'admin@example.com', groups: ['Admins'] }))
+    render(<App />)
+    const category = await screen.findByLabelText('Question category')
+    fireEvent.change(category, { target: { value: 'Product' } })
+    await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, options]) => {
+      const request = JSON.parse(String(options?.body))
+      return request.query.includes('mutation UpdateCategory') && request.variables.category === 'Product'
+    })).toBe(true))
+    expect(category).toHaveValue('Product')
+  })
+
+  it('polls the board while the tab is visible', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    window.history.replaceState({}, '', '/boards/all-company')
+    render(<App />)
+    await screen.findByText('What should we focus on?')
+    const questionsCalls = () => vi.mocked(fetch).mock.calls.filter(([, options]) => String(options?.body).includes('query Questions')).length
+    const before = questionsCalls()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(questionsCalls()).toBeGreaterThan(before)
+    vi.useRealTimers()
   })
 
   it('shows relative question timestamps instead of a fixed 18 min ago label', async () => {
