@@ -18,10 +18,11 @@ const defaultCategories: QuestionCategory[] = ['Strategy', 'Product', 'Culture',
 const BOARD_POLL_MS = 5_000
 const cloneDemoQuestions = () => initialQuestions.map(question => ({ ...question, comments: question.comments.map(comment => ({ ...comment })), createdAt: Date.now() - question.createdAt * 60_000 }))
 
-function QuestionCard({ question, categories, canModerate, onVote, onPresent, onComment, onOfficialReply, onMarkAnswered, onRecategorize, onDelete }: {
+function QuestionCard({ question, categories, canModerate, votingMode, onVote, onPresent, onComment, onOfficialReply, onMarkAnswered, onRecategorize, onDelete }: {
   question: Question
   categories: QuestionCategory[]
   canModerate: boolean
+  votingMode: string
   onVote: (id: string, vote: -1 | 1) => void
   onPresent: (id: string) => void
   onComment: (id: string, body: string) => void
@@ -35,7 +36,9 @@ function QuestionCard({ question, categories, canModerate, onVote, onPresent, on
   const [replyOpen, setReplyOpen] = useState(false)
   const [reply, setReply] = useState('')
   const [menuOpen, setMenuOpen] = useState(false)
-  const score = question.upvotes - question.downvotes
+  const allowsDownvote = votingMode === 'UP_DOWN'
+  const votingEnabled = votingMode !== 'NONE'
+  const score = allowsDownvote ? question.upvotes - question.downvotes : question.upvotes
   const categoryOptions = categories.includes(question.category) ? categories : [question.category, ...categories]
 
   const submitComment = () => {
@@ -68,15 +71,17 @@ function QuestionCard({ question, categories, canModerate, onVote, onPresent, on
       {question.status === 'Answered' && !question.officialReply && <p className="closed-note answered-only"><LockKeyhole size={14} /> Marked as answered · voting and comments are closed</p>}
 
       <div className="card-actions">
-        <div className="vote-group" aria-label={`${score} net votes`}>
+        {votingEnabled && <div className="vote-group" aria-label={allowsDownvote ? `${score} net votes` : `${score} upvotes`}>
           <button disabled={question.status === 'Answered'} className={question.viewerVote === 1 ? 'voted' : ''} onClick={() => onVote(question.id, 1)} aria-label="Upvote">
             <ArrowUp size={18} /><strong>{question.upvotes}</strong>
           </button>
-          <span />
-          <button disabled={question.status === 'Answered'} className={question.viewerVote === -1 ? 'voted down' : ''} onClick={() => onVote(question.id, -1)} aria-label="Downvote">
-            <ArrowDown size={18} />{question.downvotes > 0 && <small>{question.downvotes}</small>}
-          </button>
-        </div>
+          {allowsDownvote && <>
+            <span />
+            <button disabled={question.status === 'Answered'} className={question.viewerVote === -1 ? 'voted down' : ''} onClick={() => onVote(question.id, -1)} aria-label="Downvote">
+              <ArrowDown size={18} />{question.downvotes > 0 && <small>{question.downvotes}</small>}
+            </button>
+          </>}
+        </div>}
         <button className="text-button" onClick={() => setCommentsOpen(!commentsOpen)}>
           <MessageCircle size={17} /> {question.comments.length || ''} {question.comments.length === 1 ? 'Comment' : 'Comments'}
         </button>
@@ -124,6 +129,7 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
   const [shareNotice, setShareNotice] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [canModerate, setCanModerate] = useState(false)
+  const [votingMode, setVotingMode] = useState('UP_DOWN')
   const [liveSync, setLiveSync] = useState(isDemo)
   const [exportOpen, setExportOpen] = useState(false)
   const [questionToDelete, setQuestionToDelete] = useState<Question | null>(null)
@@ -147,6 +153,7 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
       if (cancelled) return
       setBoardTitle(board.title)
       setBoardCategories(board.categories)
+      setVotingMode(board.votingMode || 'UP_DOWN')
       if (!quiet) setNewCategory(board.categories[0] || 'General')
       setCanModerate(Boolean(board.canModerate) || sessionIsAdmin)
       mergeQuestions(items)
@@ -181,12 +188,17 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
 
   const vote = async (id: string, nextVote: -1 | 1) => {
     const currentQuestion = questions.find(item => item.id === id)
-    if (!currentQuestion) return
+    if (!currentQuestion || votingMode === 'NONE') return
+    if (nextVote < 0 && votingMode !== 'UP_DOWN') {
+      setBoardError('Downvotes are disabled for this board. Change Voting mode to “Upvotes and downvotes” in board settings.')
+      return
+    }
     const voteValue = currentQuestion.viewerVote === nextVote ? 0 : nextVote
     if (isDemo) { setQuestions(current => current.map(item => item.id === id ? { ...item, upvotes: item.upvotes - Number(item.viewerVote === 1) + Number(voteValue === 1), downvotes: item.downvotes - Number(item.viewerVote === -1) + Number(voteValue === -1), viewerVote: voteValue } : item)); return }
     try {
       const saved = await voteQuestion(boardId, id, voteValue, session?.idToken)
       setQuestions(current => current.map(item => item.id === id ? { ...item, upvotes: saved.upvotes, downvotes: saved.downvotes, viewerVote: voteValue } : item))
+      setBoardError('')
     } catch (reason) { setBoardError(reason instanceof Error ? reason.message : 'Could not save vote.') }
   }
   const addComment = async (id: string, body: string) => {
@@ -305,7 +317,7 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
 
         <section className="content-heading"><div><h2>Questions</h2><span>{visibleQuestions.length} of {questions.length}</span></div><span className={`live-update ${liveSync ? '' : 'is-offline'}`}><i /> {liveSync ? 'Live updates on' : 'Live updates paused'}</span></section>
         <section className="question-list">
-          {visibleQuestions.map(question => <QuestionCard key={question.id} question={question} categories={boardCategories} canModerate={canModerate} onVote={vote} onPresent={startPresentation} onComment={addComment} onOfficialReply={postOfficialReply} onMarkAnswered={closeAsAnswered} onRecategorize={changeCategory} onDelete={id => { setQuestionToDelete(questions.find(item => item.id === id) || null); setDeleteQuestionStatus('') }} />)}
+          {visibleQuestions.map(question => <QuestionCard key={question.id} question={question} categories={boardCategories} canModerate={canModerate} votingMode={votingMode} onVote={vote} onPresent={startPresentation} onComment={addComment} onOfficialReply={postOfficialReply} onMarkAnswered={closeAsAnswered} onRecategorize={changeCategory} onDelete={id => { setQuestionToDelete(questions.find(item => item.id === id) || null); setDeleteQuestionStatus('') }} />)}
           {visibleQuestions.length === 0 && <div className="empty"><Search size={28} /><h3>No questions found</h3><p>Try a different search or category.</p></div>}
         </section>
       </main>
