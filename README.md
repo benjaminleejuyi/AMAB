@@ -86,6 +86,36 @@ DOMAIN_NAME=ama.anyhowonly.com \
 
 `HOSTED_ZONE_ID` is optional when the AWS identity can list Route 53 hosted zones. `API_KEY_EXPIRES_EPOCH` can also override the automatically generated 364-day API-key expiry.
 
+### Deploy from GitHub Actions (OIDC)
+
+CI deploys the same way as a local run: `.github/workflows/deploy.yml` assumes an IAM role via GitHub’s OIDC provider and runs `./scripts/deploy.sh <environment>`. There is no automatic deploy on push; start a run from the Actions tab with **workflow_dispatch**.
+
+**One-time AWS setup**
+
+1. In IAM, create an OIDC identity provider if the account does not already have one for GitHub Actions:
+   - Provider URL: `https://token.actions.githubusercontent.com`
+   - Audience: `sts.amazonaws.com`
+2. Create an IAM role that trusts that provider. Scope the trust to this repository (and preferably `main` or a specific GitHub Environment). Example trust policy condition keys:
+   - `token.actions.githubusercontent.com:aud` = `sts.amazonaws.com`
+   - `token.actions.githubusercontent.com:sub` = `repo:benjaminleejuyi/AMAB:ref:refs/heads/main` (tighten further with `environment:production` if you add GitHub Environments)
+3. Attach deploy permissions to the role. The script creates and updates CloudFormation/SAM stacks, IAM roles for Lambdas, Route 53 records, S3, CloudFront, Cognito, AppSync, and a `us-east-1` certificate stack. For an initial bootstrap, `AdministratorAccess` is simplest; a tighter alternative is `PowerUserAccess` plus `IAMFullAccess` (or an equivalent custom policy covering the services the template manages).
+4. Note the role ARN.
+
+**One-time GitHub setup**
+
+1. Repository **Settings → Secrets and variables → Actions**.
+2. Add a repository secret named `AWS_ROLE_ARN` with the IAM role ARN from above.
+3. Optionally add a repository variable `AWS_REGION` (defaults to `ap-southeast-1` when unset). The certificate stack always deploys in `us-east-1` via `scripts/deploy.sh`.
+
+**Trigger a deploy**
+
+1. Open **Actions → Deploy → Run workflow**.
+2. Choose `dev` or `production`.
+3. Optionally set `admin_email` for the initial Cognito organisation administrator (otherwise `deploy.sh` uses `admin@anyhowonly.com`).
+4. Run the workflow from the branch that contains the workflow file (typically `main` after merge).
+
+The workflow permissions are `id-token: write` and `contents: read` only. It does not store long-lived AWS access keys.
+
 ### Resolving deployment-script merge conflicts
 
 If GitHub reports a conflict in `scripts/deploy.sh`, do not choose **Accept both changes** between the old single-region check and the new regional-stack implementation. Keep the version that defines both `DEPLOY_REGION` and `CERTIFICATE_REGION`, and remove any block that requires `DEPLOY_REGION` to equal `us-east-1`.

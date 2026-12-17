@@ -1,0 +1,66 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Target stack environment (askboard-<environment>)
+        required: true
+        type: choice
+        options:
+          - dev
+          - production
+        default: dev
+      admin_email:
+        description: Initial organisation administrator email (optional; deploy.sh default is admin@anyhowonly.com)
+        required: false
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install AWS SAM CLI
+        uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+
+      - name: Deploy with scripts/deploy.sh
+        env:
+          AWS_REGION: ${{ vars.AWS_REGION || 'ap-southeast-1' }}
+          DOMAIN_NAME: ama.anyhowonly.com
+          # Empty input leaves ADMIN_EMAIL unset so deploy.sh uses its default.
+          ADMIN_EMAIL: ${{ inputs.admin_email }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${ADMIN_EMAIL}" ]]; then
+            unset ADMIN_EMAIL
+          fi
+          ./scripts/deploy.sh "${{ inputs.environment }}"
