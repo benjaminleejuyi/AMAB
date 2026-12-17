@@ -28,7 +28,7 @@ Public and unlisted boards are in scope. Private boards, multi-organization tena
 
 DynamoDB stores boards and board settings, questions, comments, per-participant votes, the selected presentation question, moderator memberships, organisation defaults, and each signed-in user's posting-identity preference. Local React state only reflects AppSync responses, so refreshing a board reloads its questions and comments from DynamoDB instead of fixture data.
 
-Moderators, board owners, and organisation administrators can post one **Official reply** beneath a question. The reply is stored separately from participant comments and atomically changes the question to answered, closing further voting and commenting. These roles can also export a professional PDF report of every question and selectively include official replies, comments, vote totals, authors, and timestamps.
+Moderators, board owners, and organisation administrators can post one **Official reply** beneath a question. The reply is stored separately from participant comments and atomically changes the question to answered, closing further voting and commenting. The same roles can delete a question from the card options menu. These roles can also export a professional PDF report of every question and selectively include official replies, comments, vote totals, authors, and timestamps. Board pages poll for question changes every few seconds so participants see new posts, votes, and replies without a manual refresh.
 
 Every board's **Share** dialog provides its canonical URL, a one-click copy action, a phone-scannable QR code, and an SVG download suitable for presentation slides or event signage. QR generation happens entirely in the browser, so the board URL is not sent to an external QR service.
 

@@ -5,28 +5,32 @@ import {
   Send, Settings, Share2, ShieldCheck, Sparkles, Trash2, UserCog, X,
 } from 'lucide-react'
 import type { Question, QuestionCategory } from './types'
-import { addOfficialReply, commentOnQuestion, completeNewPassword, createBoard, deleteBoard, getBoard, getMySettings, getOrganizationSettings, getQuestions, inviteOrganizationUser, inviteUser, listBoards, listUsers, NewPasswordRequiredError, postQuestion, presentQuestion, readSession, saveBoard, saveMySettings, saveOrganizationSettings, setUserAdmin, setUserModerator, signIn, signOut, voteQuestion, type AuthSession, type BoardSummary, type OrganizationUser, type PersistedQuestion } from './auth'
+import { addOfficialReply, commentOnQuestion, completeNewPassword, createBoard, deleteBoard, deleteQuestion, getBoard, getMySettings, getOrganizationSettings, getQuestions, inviteOrganizationUser, inviteUser, listBoards, listUsers, NewPasswordRequiredError, postQuestion, presentQuestion, readSession, saveBoard, saveMySettings, saveOrganizationSettings, setUserAdmin, setUserModerator, signIn, signOut, voteQuestion, type AuthSession, type BoardSummary, type OrganizationUser, type PersistedQuestion } from './auth'
 import { downloadBoardReport, type ReportOptions } from './pdf'
 import { qrSvg } from './qr'
 import { initialQuestions } from './data'
+import { formatRelativeTime } from './time'
 
 type SortMode = 'Top' | 'Newest' | 'Oldest'
 
 const defaultCategories: QuestionCategory[] = ['Strategy', 'Product', 'Culture', 'People']
-const cloneDemoQuestions = () => initialQuestions.map(question => ({ ...question, comments: question.comments.map(comment => ({ ...comment })) }))
+const BOARD_POLL_MS = 8_000
+const cloneDemoQuestions = () => initialQuestions.map(question => ({ ...question, comments: question.comments.map(comment => ({ ...comment })), createdAt: Date.now() - question.createdAt * 60_000 }))
 
-function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onOfficialReply }: {
+function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onOfficialReply, onDelete }: {
   question: Question
   canModerate: boolean
   onVote: (id: string, vote: -1 | 1) => void
   onPresent: (id: string) => void
   onComment: (id: string, body: string) => void
   onOfficialReply: (id: string, body: string) => void
+  onDelete: (id: string) => void
 }) {
   const [commentsOpen, setCommentsOpen] = useState(false)
   const [comment, setComment] = useState('')
   const [replyOpen, setReplyOpen] = useState(false)
   const [reply, setReply] = useState('')
+  const [menuOpen, setMenuOpen] = useState(false)
   const score = question.upvotes - question.downvotes
 
   const submitComment = () => {
@@ -40,12 +44,18 @@ function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onO
       {question.status === 'Selected' && <div className="live-label"><span /> Live now</div>}
       <div className="card-topline">
         <span className={`category category-${question.category.toLowerCase()}`}>{question.category}</span>
-        <button className="icon-button" aria-label="Question options"><MoreHorizontal size={19} /></button>
+        {canModerate ? <div className="question-menu">
+          <button className="icon-button" aria-label="Question options" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}><MoreHorizontal size={19} /></button>
+          {menuOpen && <div className="question-menu-panel" role="menu">
+            {question.status !== 'Answered' && <button role="menuitem" onClick={() => { setMenuOpen(false); setReplyOpen(true) }}><ShieldCheck size={15} /> Official reply</button>}
+            <button role="menuitem" className="danger" onClick={() => { setMenuOpen(false); onDelete(question.id) }}><Trash2 size={15} /> Delete question</button>
+          </div>}
+        </div> : <span className="icon-button" aria-hidden="true"><MoreHorizontal size={19} /></span>}
       </div>
       <p className="question-copy">{question.body}</p>
       <div className="author-row">
         <span className="avatar">{question.avatar}</span>
-        <span>{question.author}</span><span className="dot">·</span><span>18 min ago</span>
+        <span>{question.author}</span><span className="dot">·</span><span>{formatRelativeTime(question.createdAt)}</span>
       </div>
 
       {question.officialReply && <section className="official-reply"><div><ShieldCheck size={16} /> Official reply</div><p>{question.officialReply.body}</p><small>{question.officialReply.author} · {question.officialReply.time}</small><span className="reply-closed"><LockKeyhole size={12} /> This question is closed</span></section>}
@@ -63,9 +73,9 @@ function QuestionCard({ question, canModerate, onVote, onPresent, onComment, onO
         <button className="text-button" onClick={() => setCommentsOpen(!commentsOpen)}>
           <MessageCircle size={17} /> {question.comments.length || ''} {question.comments.length === 1 ? 'Comment' : 'Comments'}
         </button>
-        <button className="present-button" onClick={() => onPresent(question.id)}>
+        {canModerate && <button className="present-button" onClick={() => onPresent(question.id)}>
           <Presentation size={17} /> Present
-        </button>
+        </button>}
         {canModerate && question.status !== 'Answered' && <button className="official-reply-button" onClick={() => setReplyOpen(!replyOpen)}><ShieldCheck size={16} /> Official reply</button>}
       </div>
 
@@ -106,17 +116,45 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
   const [shareNotice, setShareNotice] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
   const [canModerate, setCanModerate] = useState(false)
+  const [liveSync, setLiveSync] = useState(isDemo)
   const [exportOpen, setExportOpen] = useState(false)
+  const [questionToDelete, setQuestionToDelete] = useState<Question | null>(null)
+  const [deleteQuestionStatus, setDeleteQuestionStatus] = useState('')
   const [reportOptions, setReportOptions] = useState<ReportOptions>({ officialReplies: true, comments: true, votes: true, authors: true })
   const initials = session?.email.slice(0, 2).toUpperCase() ?? 'GU'
   const boardUrl = `${window.location.origin}/boards/${boardId}`
   const boardQr = useMemo(() => qrSvg(boardUrl), [boardUrl])
-  const toQuestion = (item: PersistedQuestion, index = 0): Question => ({ id: item.id, author: item.authorDisplayName, avatar: item.authorDisplayName.split(' ').map(word => word[0]).join('').slice(0, 2), body: item.body, category: item.category as QuestionCategory, status: item.status === 'SELECTED' ? 'Selected' : item.status === 'ANSWERED' ? 'Answered' : item.status === 'ARCHIVED' ? 'Archived' : 'Open', upvotes: item.upvotes, downvotes: item.downvotes, viewerVote: 0, comments: (item.comments || []).map(comment => ({ id: comment.id, author: comment.authorDisplayName, body: comment.body, time: new Date(comment.createdAt).toLocaleString() })), officialReply: item.officialReply ? { body: item.officialReply.body, author: item.officialReply.authorDisplayName, time: new Date(item.officialReply.createdAt).toLocaleString() } : undefined, createdAt: Date.parse(item.createdAt) || index })
+  const sessionIsAdmin = session?.groups.includes('Admins') ?? false
+  const toQuestion = (item: PersistedQuestion, index = 0): Question => ({ id: item.id, author: item.authorDisplayName, avatar: item.authorDisplayName.split(' ').map(word => word[0]).join('').slice(0, 2), body: item.body, category: item.category as QuestionCategory, status: item.status === 'SELECTED' ? 'Selected' : item.status === 'ANSWERED' ? 'Answered' : item.status === 'ARCHIVED' ? 'Archived' : 'Open', upvotes: item.upvotes, downvotes: item.downvotes, viewerVote: 0, comments: (item.comments || []).map(comment => ({ id: comment.id, author: comment.authorDisplayName, body: comment.body, time: formatRelativeTime(Date.parse(comment.createdAt) || Date.now()) })), officialReply: item.officialReply ? { body: item.officialReply.body, author: item.officialReply.authorDisplayName, time: formatRelativeTime(Date.parse(item.officialReply.createdAt) || Date.now()) } : undefined, createdAt: Date.parse(item.createdAt) || index })
   useEffect(() => {
-    if (isDemo) return
+    if (isDemo) { setCanModerate(true); setLiveSync(true); return }
+    let cancelled = false
     const token = session?.idToken
-    Promise.all([getBoard(boardId, token), getQuestions(boardId, token)]).then(([board, items]) => { setBoardTitle(board.title); setBoardCategories(board.categories); setNewCategory(board.categories[0] || 'General'); setCanModerate(board.canModerate); setQuestions(items.map(toQuestion)); setBoardError('') }).catch(reason => setBoardError(reason instanceof Error ? reason.message : 'Could not load this board.'))
-  }, [boardId, isDemo, session?.idToken])
+    const mergeQuestions = (items: PersistedQuestion[]) => setQuestions(current => {
+      const votes = new Map(current.map(item => [item.id, item.viewerVote]))
+      return items.map((item, index) => ({ ...toQuestion(item, index), viewerVote: votes.get(item.id) ?? 0 }))
+    })
+    const loadBoard = (quiet = false) => Promise.all([getBoard(boardId, token), getQuestions(boardId, token)]).then(([board, items]) => {
+      if (cancelled) return
+      setBoardTitle(board.title)
+      setBoardCategories(board.categories)
+      setNewCategory(board.categories[0] || 'General')
+      setCanModerate(Boolean(board.canModerate) || sessionIsAdmin)
+      mergeQuestions(items)
+      setLiveSync(true)
+      if (!quiet) setBoardError('')
+    }).catch(reason => {
+      if (cancelled) return
+      if (!quiet) setBoardError(reason instanceof Error ? reason.message : 'Could not load this board.')
+      setLiveSync(false)
+    })
+    loadBoard()
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'hidden') return
+      loadBoard(true)
+    }, BOARD_POLL_MS)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [boardId, isDemo, session?.idToken, sessionIsAdmin])
 
   const visibleQuestions = useMemo(() => questions
     .filter(item => category === 'All' || item.category === category)
@@ -156,8 +194,26 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
     if (!session) return
     try {
       const saved = await addOfficialReply(boardId, id, body, session.idToken)
-      setQuestions(current => current.map(item => item.id === id ? { ...item, status: 'Answered', officialReply: saved.officialReply ? { body: saved.officialReply.body, author: saved.officialReply.authorDisplayName, time: new Date(saved.officialReply.createdAt).toLocaleString() } : undefined } : item))
+      setQuestions(current => current.map(item => item.id === id ? { ...item, status: 'Answered', officialReply: saved.officialReply ? { body: saved.officialReply.body, author: saved.officialReply.authorDisplayName, time: formatRelativeTime(Date.parse(saved.officialReply.createdAt) || Date.now()) } : undefined } : item))
     } catch (reason) { setBoardError(reason instanceof Error ? reason.message : 'Could not save the official reply.') }
+  }
+
+  const removeQuestion = async () => {
+    if (!questionToDelete) return
+    if (isDemo) {
+      setQuestions(current => current.filter(item => item.id !== questionToDelete.id))
+      setQuestionToDelete(null)
+      return
+    }
+    if (!session) { setDeleteQuestionStatus('Sign in as an administrator or moderator to delete questions.'); return }
+    setDeleteQuestionStatus('Deleting…')
+    try {
+      await deleteQuestion(boardId, questionToDelete.id, session.idToken)
+      setQuestions(current => current.filter(item => item.id !== questionToDelete.id))
+      setQuestionToDelete(null)
+      setDeleteQuestionStatus('')
+      setBoardError('')
+    } catch (reason) { setDeleteQuestionStatus(reason instanceof Error ? reason.message : 'Could not delete the question.') }
   }
 
   const startPresentation = async (id: string) => {
@@ -206,9 +262,9 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
           </div>
         </section>
 
-        <section className="content-heading"><div><h2>Questions</h2><span>{visibleQuestions.length} of {questions.length}</span></div><span className="live-update"><i /> Live updates on</span></section>
+        <section className="content-heading"><div><h2>Questions</h2><span>{visibleQuestions.length} of {questions.length}</span></div><span className={`live-update ${liveSync ? '' : 'is-offline'}`}><i /> {liveSync ? 'Live updates on' : 'Live updates paused'}</span></section>
         <section className="question-list">
-          {visibleQuestions.map(question => <QuestionCard key={question.id} question={question} canModerate={canModerate} onVote={vote} onPresent={startPresentation} onComment={addComment} onOfficialReply={postOfficialReply} />)}
+          {visibleQuestions.map(question => <QuestionCard key={question.id} question={question} canModerate={canModerate} onVote={vote} onPresent={startPresentation} onComment={addComment} onOfficialReply={postOfficialReply} onDelete={id => { setQuestionToDelete(questions.find(item => item.id === id) || null); setDeleteQuestionStatus('') }} />)}
           {visibleQuestions.length === 0 && <div className="empty"><Search size={28} /><h3>No questions found</h3><p>Try a different search or category.</p></div>}
         </section>
       </main>
@@ -230,6 +286,7 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
         <div className="presentation-card"><span className={`category category-${presenting.category.toLowerCase()}`}>{presenting.category}</span><h2>{presenting.body}</h2><p>{presenting.author}</p><div><ArrowUp size={24} /> {presenting.upvotes - presenting.downvotes} votes</div></div>
         <p className="presentation-footer">All-company AMA · Questions update live</p>
       </div>}
+      {questionToDelete && <div className="modal-backdrop" onMouseDown={() => setQuestionToDelete(null)}><section className="delete-dialog" role="dialog" aria-modal="true" aria-labelledby="delete-question-title" onMouseDown={event => event.stopPropagation()}><button className="modal-close" onClick={() => setQuestionToDelete(null)} aria-label="Close"><X size={20} /></button><span className="danger-icon"><Trash2 size={22} /></span><h2 id="delete-question-title">Delete this question?</h2><p>This permanently removes the question, its comments, votes, and any official reply.</p><blockquote>{questionToDelete.body}</blockquote>{deleteQuestionStatus && <p className="delete-status" role="status">{deleteQuestionStatus}</p>}<div className="delete-dialog-actions"><button onClick={() => setQuestionToDelete(null)}>Cancel</button><button disabled={deleteQuestionStatus.startsWith('Deleting')} onClick={removeQuestion}><Trash2 size={15} /> Delete question</button></div></section></div>}
       {shareNotice && <div className="toast" role="status"><Check size={17} /> Board link copied</div>}
     </div>
   )
@@ -357,7 +414,7 @@ function SettingsPage({ boardId, navigate, session }: { boardId: string, navigat
       <section className="settings-grid"><aside>{(['General', 'Participation', 'Moderators', 'Presentation'] as const).map(tab => <button key={tab} className={activeTab === tab ? 'active' : ''} onClick={() => setActiveTab(tab)}>{tab}</button>)}</aside><div className="settings-panels">
         {activeTab === 'General' && <article><h2>Board details</h2><p>The information participants see at the top of this board.</p><label>Board title <small>Required · maximum 120 characters</small><input required maxLength={120} value={title} onChange={event => setTitle(event.target.value)} /></label><label>Description <small>Optional · maximum 1000 characters</small><textarea maxLength={1000} value={description} onChange={event => setDescription(event.target.value)} /></label><label>Question categories <small>Required · comma-separated · up to 10</small><input value={categoryText} onChange={event => setCategoryText(event.target.value)} placeholder="Strategy, Product, Culture" /></label><label>Board URL<input value={`/boards/${boardId}`} readOnly /></label></article>}
         {activeTab === 'Participation' && <article><h2>Access and participation</h2><p>Choose how your organisation can take part.</p><label>Board visibility<select value={visibility} onChange={event => setVisibility(event.target.value)}><option value="PUBLIC">Public</option><option value="UNLISTED">Unlisted — link only</option></select></label><label>Who can post<select value={postingPolicy} onChange={event => setPostingPolicy(event.target.value)}><option value="ANYONE">Anyone</option><option value="AUTHENTICATED">Signed-in users</option><option value="MODERATORS">Moderators only</option><option value="CLOSED">Closed</option></select></label><label>Voting mode<select value={votingMode} onChange={event => setVotingMode(event.target.value)}><option value="UP_DOWN">Upvotes and downvotes</option><option value="UPVOTE">Upvotes only</option><option value="NONE">No voting</option></select></label><div className="setting-row"><div><b>Allow comments</b><span>Participants can comment without pre-moderation.</span></div><button className={`switch ${comments ? 'on' : ''}`} onClick={() => setComments(!comments)} aria-label="Allow comments"><i /></button></div><div className="setting-row"><div><b>Allow pseudonyms</b><span>Assign a friendly identity when no name is provided.</span></div><button className={`switch ${anonymous ? 'on' : ''}`} onClick={() => setAnonymous(!anonymous)} aria-label="Allow pseudonyms"><i /></button></div></article>}
-        {activeTab === 'Moderators' && <article><h2>Board moderators</h2><p>Invite colleagues who can organise questions and control presentation mode. Enter a complete email address; Cognito will email them a temporary password.</p><div className="member-row"><span className="profile">{session.email.slice(0, 2).toUpperCase()}</span><div><b>{session.email}</b><small>Organisation administrator</small></div><strong>Admin</strong></div><div className="invite-row"><input required type="email" value={inviteEmail} onChange={event => setInviteEmail(event.target.value)} placeholder="colleague@company.com" aria-label="Moderator email address" /><button disabled={!inviteEmail} onClick={sendInvite}>Send invitation</button></div>{inviteStatus && <p role="status">{inviteStatus}</p>}</article>}
+        {activeTab === 'Moderators' && <article><h2>Board moderators</h2><p>Invite colleagues who can organise questions and control presentation mode. Enter a complete email address; Cognito will email them a temporary password.</p><div className="member-row"><span className="profile">{session.email.slice(0, 2).toUpperCase()}</span><div><b>{session.email}</b><small>{session.groups.includes('Admins') ? 'Organisation administrator' : 'Signed-in member'}</small></div><strong>{session.groups.includes('Admins') ? 'Admin' : 'Member'}</strong></div><div className="invite-row"><input required type="email" value={inviteEmail} onChange={event => setInviteEmail(event.target.value)} placeholder="colleague@company.com" aria-label="Moderator email address" /><button disabled={!inviteEmail} onClick={sendInvite}>Send invitation</button></div>{inviteStatus && <p role="status">{inviteStatus}</p>}</article>}
         {activeTab === 'Presentation' && <article><h2>Presentation preferences</h2><p>Choose what the audience sees when a question is presented.</p><label>Presentation heading<input value={title} onChange={event => setTitle(event.target.value)} /></label><div className="setting-row"><div><b>Show vote totals</b><span>Display the selected question's live score.</span></div><button className={`switch ${showVotes ? 'on' : ''}`} onClick={() => setShowVotes(!showVotes)} aria-label="Show vote totals"><i /></button></div></article>}
       </div></section>
     </main></div>

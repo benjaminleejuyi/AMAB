@@ -15,6 +15,7 @@ describe('AMA board', () => {
           : query.includes('mutation Post') ? { createQuestion: { ...question, id: 'new-question', body: JSON.parse(String(options.body)).variables.input.body } }
             : query.includes('mutation Present') ? { selectQuestion: { id: 'all-company', presentedQuestionId: 'q1' } }
               : query.includes('mutation OfficialReply') ? { addOfficialReply: { id: 'q1', status: 'ANSWERED', officialReply: { body: JSON.parse(String(options.body)).variables.input.body, authorDisplayName: 'admin@example.com', createdAt: new Date().toISOString() } } }
+              : query.includes('mutation DeleteQuestion') ? { deleteQuestion: { id: JSON.parse(String(options.body)).variables.questionId, boardId: 'all-company', status: 'OPEN' } }
               : query.includes('query ListBoards') ? { listBoards: [] }
                 : query.includes('query ListUsers') ? { listUsers: [{ userId: 'admin-id', email: 'admin@example.com', status: 'CONFIRMED', enabled: true, isAdmin: true, moderatedBoardIds: [] }, { userId: 'member-id', email: 'member@example.com', status: 'FORCE_CHANGE_PASSWORD', enabled: true, isAdmin: false, moderatedBoardIds: ['all-company'] }] }
                   : query.includes('mutation InviteOrganizationUser') ? { inviteOrganizationUser: { userId: 'new-id', email: JSON.parse(String(options.body)).variables.email, status: 'FORCE_CHANGE_PASSWORD', enabled: true, isAdmin: false, moderatedBoardIds: [] } }
@@ -101,6 +102,26 @@ describe('AMA board', () => {
     expect(screen.getByText('Leadership has approved the proposal.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Unanswered' }))
     expect(screen.queryByText('Leadership has approved the proposal.')).not.toBeInTheDocument()
+  })
+
+  it('shows relative question timestamps instead of a fixed 18 min ago label', async () => {
+    window.history.replaceState({}, '', '/boards/all-company')
+    render(<App />)
+    expect(await screen.findByText('What should we focus on?')).toBeInTheDocument()
+    expect(screen.getByText(/just now|min ago|hour ago|hours ago|day ago|days ago/i)).toBeInTheDocument()
+    expect(screen.queryByText('18 min ago')).not.toBeInTheDocument()
+  })
+
+  it('lets an administrator delete a question from the options menu', async () => {
+    window.history.replaceState({}, '', '/boards/all-company')
+    sessionStorage.setItem('ama-board-session', JSON.stringify({ accessToken: 'access', idToken, email: 'admin@example.com', groups: ['Admins'] }))
+    render(<App />)
+    expect(await screen.findByText('What should we focus on?')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /question options/i }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /delete question/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^delete question$/i }))
+    await waitFor(() => expect(screen.queryByText('What should we focus on?')).not.toBeInTheDocument())
+    expect(vi.mocked(fetch).mock.calls.some(([, options]) => String(options?.body).includes('mutation DeleteQuestion'))).toBe(true)
   })
 
   it('offers configurable PDF export to administrators', async () => {

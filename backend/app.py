@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import time
 import uuid
@@ -19,15 +20,56 @@ def _now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def _identity(event: dict) -> tuple[str, bool]:
-    identity = event.get("identity") or {}
+def _groups(identity: dict) -> list[str]:
     claims = identity.get("claims") or {}
-    username = claims.get("sub") or claims.get("cognito:username")
-    if username:
-        return str(username), True
+    groups = claims.get("cognito:groups")
+    if groups is None:
+        groups = identity.get("groups") or []
+    if isinstance(groups, str):
+        stripped = groups.strip()
+        if stripped.startswith("["):
+            try:
+                parsed = json.loads(stripped)
+                groups = parsed if isinstance(parsed, list) else [stripped]
+            except json.JSONDecodeError:
+                groups = [stripped]
+        else:
+            groups = [stripped]
+    return [str(group) for group in groups]
+
+
+def _caller_ids(identity: dict) -> list[str]:
+    """Stable Cognito identifiers for membership and ownership checks.
+
+    Board MEMBER rows and Cognito admin APIs use the username (email). Older
+    boards may store createdBy as the Cognito sub UUID, so both are retained.
+    """
+    claims = identity.get("claims") or {}
+    ids: list[str] = []
+    for value in (
+        claims.get("cognito:username"),
+        identity.get("username"),
+        claims.get("email"),
+        claims.get("sub"),
+        identity.get("sub"),
+    ):
+        if value is None:
+            continue
+        text = str(value)
+        if text and text not in ids:
+            ids.append(text)
+    return ids
+
+
+def _identity(event: dict) -> tuple[str, bool, list[str]]:
+    identity = event.get("identity") or {}
+    caller_ids = _caller_ids(identity)
+    if caller_ids:
+        return caller_ids[0], True, caller_ids
     headers = (event.get("request") or {}).get("headers") or {}
     participant = headers.get("x-participant-id")
-    return str(participant or f"guest-{uuid.uuid4()}"), False
+    guest = str(participant or f"guest-{uuid.uuid4()}")
+    return guest, False, [guest]
 
 
 def _public(item: dict) -> dict:
@@ -46,24 +88,28 @@ def _get_board(board_id: str) -> dict:
     return result
 
 
-def _require_board_role(board_id: str, user_id: str, owner_only: bool = False, organisation_admin: bool = False) -> None:
+def _require_board_role(board_id: str, caller_ids: list[str], owner_only: bool = False, organisation_admin: bool = False) -> None:
     if organisation_admin:
         return
     board = _get_board(board_id)
-    if board["createdBy"] == user_id:
+    if board.get("createdBy") in caller_ids:
         return
     if not owner_only:
-        member = table.get_item(Key={"PK": f"BOARD#{board_id}", "SK": f"MEMBER#{user_id}"}).get("Item")
-        if member and member.get("role") == "MODERATOR":
-            return
+        for caller_id in caller_ids:
+            member = table.get_item(Key={"PK": f"BOARD#{board_id}", "SK": f"MEMBER#{caller_id}"}).get("Item")
+            if member and member.get("role") == "MODERATOR":
+                return
     raise PermissionError("You do not have permission to manage this board")
 
 
-def _can_moderate(board: dict, user_id: str, organisation_admin: bool) -> bool:
-    if organisation_admin or board["createdBy"] == user_id:
+def _can_moderate(board: dict, caller_ids: list[str], organisation_admin: bool) -> bool:
+    if organisation_admin or board.get("createdBy") in caller_ids:
         return True
-    member = table.get_item(Key={"PK": f"BOARD#{board['id']}", "SK": f"MEMBER#{user_id}"}).get("Item")
-    return bool(member and member.get("role") == "MODERATOR")
+    for caller_id in caller_ids:
+        member = table.get_item(Key={"PK": f"BOARD#{board['id']}", "SK": f"MEMBER#{caller_id}"}).get("Item")
+        if member and member.get("role") == "MODERATOR":
+            return True
+    return False
 
 
 def create_board(args: dict, user_id: str, authenticated: bool, organisation_admin: bool) -> dict:
@@ -93,16 +139,16 @@ def create_board(args: dict, user_id: str, authenticated: bool, organisation_adm
     return {**_public(item), "canModerate": True}
 
 
-def get_board(args: dict, user_id: str, organisation_admin: bool) -> dict:
+def get_board(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
     board = _get_board(args["id"])
     result = _public(board)
-    result["canModerate"] = _can_moderate(board, user_id, organisation_admin)
+    result["canModerate"] = _can_moderate(board, caller_ids, organisation_admin)
     return result
 
 
-def update_board(args: dict, user_id: str, organisation_admin: bool) -> dict:
+def update_board(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
     data = args["input"]
-    _require_board_role(data["id"], user_id, owner_only=True, organisation_admin=organisation_admin)
+    _require_board_role(data["id"], caller_ids, owner_only=True, organisation_admin=organisation_admin)
     if "title" in data and (not data["title"].strip() or len(data["title"]) > 120):
         raise ValueError("Board title must be between 1 and 120 characters")
     if len(data.get("description") or "") > 1000:
@@ -132,10 +178,10 @@ def update_board(args: dict, user_id: str, organisation_admin: bool) -> dict:
     return {**_public(result["Attributes"]), "canModerate": True}
 
 
-def delete_board(args: dict, user_id: str, organisation_admin: bool) -> dict:
+def delete_board(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
     board_id = args["id"]
     board = _get_board(board_id)
-    _require_board_role(board_id, user_id, owner_only=True, organisation_admin=organisation_admin)
+    _require_board_role(board_id, caller_ids, owner_only=True, organisation_admin=organisation_admin)
     board_items, start_key = [], None
     while True:
         parameters = {"KeyConditionExpression": Key("PK").eq(f"BOARD#{board_id}")}
@@ -166,14 +212,14 @@ def delete_board(args: dict, user_id: str, organisation_admin: bool) -> dict:
     return {**_public(board), "canModerate": True}
 
 
-def list_boards(user_id: str, organisation_admin: bool) -> list[dict]:
+def list_boards(caller_ids: list[str], organisation_admin: bool) -> list[dict]:
     # The organization is intentionally single-tenant. Scanning board metadata
     # also discovers boards created before the organization index was added.
     result = table.scan(FilterExpression=Attr("entity").eq("BOARD") & Attr("SK").eq("META"))
     boards = result.get("Items", [])
     for board in boards:
         board.setdefault("categories", ["Strategy", "Product", "Culture", "People"])
-    return [{**_public(item), "canModerate": _can_moderate(item, user_id, organisation_admin)} for item in boards]
+    return [{**_public(item), "canModerate": _can_moderate(item, caller_ids, organisation_admin)} for item in boards]
 
 
 def get_organisation_settings() -> dict:
@@ -258,8 +304,8 @@ def set_user_admin(args: dict, organisation_admin: bool, current_user_id: str) -
     return _organization_user(cognito, user)
 
 
-def set_user_moderator(args: dict, user_id: str, organisation_admin: bool) -> dict:
-    _require_board_role(args["boardId"], user_id, owner_only=True, organisation_admin=organisation_admin)
+def set_user_moderator(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
+    _require_board_role(args["boardId"], caller_ids, owner_only=True, organisation_admin=organisation_admin)
     key = {"PK": f"BOARD#{args['boardId']}", "SK": f"MEMBER#{args['userId']}"}
     if args["enabled"]:
         table.put_item(Item={**key, "entity": "MEMBER", "boardId": args["boardId"], "userId": args["userId"], "role": "MODERATOR"})
@@ -282,7 +328,7 @@ def invite_organization_user(args: dict, organisation_admin: bool) -> dict:
     return _organization_user(cognito, response["User"], [])
 
 
-def create_question(args: dict, participant_id: str, authenticated: bool, organisation_admin: bool) -> dict:
+def create_question(args: dict, participant_id: str, authenticated: bool, organisation_admin: bool, caller_ids: list[str] | None = None) -> dict:
     data, now = args["input"], _now()
     if not data["body"].strip() or len(data["body"]) > 280:
         raise ValueError("Question must be between 1 and 280 characters")
@@ -292,7 +338,7 @@ def create_question(args: dict, participant_id: str, authenticated: bool, organi
     if board["postingPolicy"] == "AUTHENTICATED" and not authenticated:
         raise PermissionError("Sign in to post on this board")
     if board["postingPolicy"] == "MODERATORS":
-        _require_board_role(data["boardId"], participant_id, organisation_admin=organisation_admin)
+        _require_board_role(data["boardId"], caller_ids or [participant_id], organisation_admin=organisation_admin)
     if not board.get("anonymousPosting", True) and not data.get("identifyAs"):
         raise PermissionError("This board requires an identified display name")
     question_id = str(uuid.uuid4())
@@ -392,12 +438,12 @@ def add_comment(args: dict, participant_id: str) -> dict:
     return comment
 
 
-def add_official_reply(args: dict, user_id: str, organisation_admin: bool, author_name: str) -> dict:
+def add_official_reply(args: dict, caller_ids: list[str], organisation_admin: bool, author_name: str) -> dict:
     data, now = args["input"], _now()
     body = data["body"].strip()
     if not body or len(body) > 5000:
         raise ValueError("Official reply must be between 1 and 5000 characters")
-    _require_board_role(data["boardId"], user_id, organisation_admin=organisation_admin)
+    _require_board_role(data["boardId"], caller_ids, organisation_admin=organisation_admin)
     question = _find_question(data["boardId"], data["questionId"])
     reply = {"body": body, "authorDisplayName": author_name, "createdAt": now}
     result = table.update_item(
@@ -411,21 +457,41 @@ def add_official_reply(args: dict, user_id: str, organisation_admin: bool, autho
     return _public(result["Attributes"])
 
 
-def select_question(args: dict, user_id: str, organisation_admin: bool) -> dict:
-    _require_board_role(args["boardId"], user_id, organisation_admin=organisation_admin)
+def delete_question(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
+    board_id, question_id = args["boardId"], args["questionId"]
+    _require_board_role(board_id, caller_ids, organisation_admin=organisation_admin)
+    question = _find_question(board_id, question_id)
+    table.delete_item(Key={"PK": question["PK"], "SK": question["SK"]})
+    vote_start_key = None
+    while True:
+        vote_parameters = {"KeyConditionExpression": Key("PK").eq(f"QUESTION#{question_id}")}
+        if vote_start_key:
+            vote_parameters["ExclusiveStartKey"] = vote_start_key
+        votes = table.query(**vote_parameters)
+        with table.batch_writer() as batch:
+            for vote in votes.get("Items", []):
+                batch.delete_item(Key={"PK": vote["PK"], "SK": vote["SK"]})
+        vote_start_key = votes.get("LastEvaluatedKey")
+        if not vote_start_key:
+            break
+    return _public(question)
+
+
+def select_question(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
+    _require_board_role(args["boardId"], caller_ids, organisation_admin=organisation_admin)
     result = table.update_item(Key={"PK": f"BOARD#{args['boardId']}", "SK": "META"}, UpdateExpression="SET presentedQuestionId = :question, updatedAt = :now", ExpressionAttributeValues={":question": args.get("questionId"), ":now": _now()}, ReturnValues="ALL_NEW")
     return {**_public(result["Attributes"]), "canModerate": True}
 
 
-def assign_moderator(args: dict, user_id: str) -> dict:
-    _require_board_role(args["boardId"], user_id, owner_only=True)
+def assign_moderator(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
+    _require_board_role(args["boardId"], caller_ids, owner_only=True, organisation_admin=organisation_admin)
     item = {"PK": f"BOARD#{args['boardId']}", "SK": f"MEMBER#{args['userId']}", "entity": "MEMBER", "boardId": args["boardId"], "userId": args["userId"], "role": "MODERATOR"}
     table.put_item(Item=item)
     return _public(item)
 
 
-def invite_user(args: dict, user_id: str, organisation_admin: bool) -> dict:
-    _require_board_role(args["boardId"], user_id, owner_only=True, organisation_admin=organisation_admin)
+def invite_user(args: dict, caller_ids: list[str], organisation_admin: bool) -> dict:
+    _require_board_role(args["boardId"], caller_ids, owner_only=True, organisation_admin=organisation_admin)
     response = boto3.client("cognito-idp").admin_create_user(
         UserPoolId=USER_POOL_ID,
         Username=args["email"],
@@ -441,29 +507,28 @@ def invite_user(args: dict, user_id: str, organisation_admin: bool) -> dict:
 def handler(event: dict, _context: object) -> dict:
     field = event["info"]["fieldName"]
     args = event.get("arguments") or {}
-    user_id, authenticated = _identity(event)
-    claims = (event.get("identity") or {}).get("claims") or {}
-    groups = claims.get("cognito:groups") or []
-    if isinstance(groups, str):
-        groups = [groups]
-    organisation_admin = "Admins" in groups
+    user_id, authenticated, caller_ids = _identity(event)
+    identity = event.get("identity") or {}
+    claims = identity.get("claims") or {}
+    organisation_admin = "Admins" in _groups(identity)
     author_name = str(claims.get("email") or claims.get("name") or user_id)
     handlers = {
-        "getBoard": lambda: get_board(args, user_id, organisation_admin), "listBoards": lambda: list_boards(user_id, organisation_admin), "listQuestions": lambda: list_questions(args),
+        "getBoard": lambda: get_board(args, caller_ids, organisation_admin), "listBoards": lambda: list_boards(caller_ids, organisation_admin), "listQuestions": lambda: list_questions(args),
         "getOrganizationSettings": get_organisation_settings, "getMySettings": lambda: get_my_settings(user_id),
         "listUsers": lambda: list_users(organisation_admin),
         "createBoard": lambda: create_board(args, user_id, authenticated, organisation_admin),
-        "updateBoard": lambda: update_board(args, user_id, organisation_admin),
-        "deleteBoard": lambda: delete_board(args, user_id, organisation_admin),
+        "updateBoard": lambda: update_board(args, caller_ids, organisation_admin),
+        "deleteBoard": lambda: delete_board(args, caller_ids, organisation_admin),
         "setUserAdmin": lambda: set_user_admin(args, organisation_admin, user_id),
-        "setUserModerator": lambda: set_user_moderator(args, user_id, organisation_admin),
+        "setUserModerator": lambda: set_user_moderator(args, caller_ids, organisation_admin),
         "inviteOrganizationUser": lambda: invite_organization_user(args, organisation_admin),
-        "createQuestion": lambda: create_question(args, user_id, authenticated, organisation_admin),
+        "createQuestion": lambda: create_question(args, user_id, authenticated, organisation_admin, caller_ids),
         "castVote": lambda: cast_vote(args, user_id), "addComment": lambda: add_comment(args, user_id),
-        "addOfficialReply": lambda: add_official_reply(args, user_id, organisation_admin, author_name),
-        "selectQuestion": lambda: select_question(args, user_id, organisation_admin),
-        "assignModerator": lambda: assign_moderator(args, user_id),
-        "inviteUser": lambda: invite_user(args, user_id, organisation_admin),
+        "addOfficialReply": lambda: add_official_reply(args, caller_ids, organisation_admin, author_name),
+        "deleteQuestion": lambda: delete_question(args, caller_ids, organisation_admin),
+        "selectQuestion": lambda: select_question(args, caller_ids, organisation_admin),
+        "assignModerator": lambda: assign_moderator(args, caller_ids, organisation_admin),
+        "inviteUser": lambda: invite_user(args, caller_ids, organisation_admin),
         "updateOrganizationSettings": lambda: update_organisation_settings(args, organisation_admin),
         "updateMySettings": lambda: update_my_settings(args, user_id),
     }
