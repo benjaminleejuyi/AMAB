@@ -55,6 +55,14 @@ h1 { font: 800 clamp(31px, 4vw, 46px)/1.1 Manrope; letter-spacing: -1.8px; margi
 .category { display: inline-block; border-radius: 4px; padding: 4px 8px; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .7px; }
 .category-strategy { color: #89562f; background: #f4e8d7; }.category-product { color: #35624c; background: #deeee5; }.category-culture { color: #665790; background: #eae5f5; }.category-people { color: #9b4e4b; background: #f5e2e0; }
 .icon-button { border: 0; background: transparent; color: #9a9d98; padding: 0; }
+.question-menu { position: relative; }
+.question-menu-panel { position: absolute; right: 0; top: calc(100% + 6px); z-index: 5; min-width: 190px; background: #fff; border: 1px solid #e0e2db; border-radius: 10px; box-shadow: 0 12px 30px #1d2a2218; padding: 6px; display: grid; gap: 2px; }
+.question-menu-panel button { border: 0; background: transparent; border-radius: 7px; padding: 9px 10px; display: flex; align-items: center; gap: 8px; color: #3f4741; font-size: 12px; font-weight: 600; text-align: left; }
+.question-menu-panel button:hover { background: #f3f5f1; }
+.question-menu-panel button.danger { color: #9b4338; }
+.live-update.is-offline { color: #9a6b3e; }
+.live-update.is-offline i { background: #c9893d; }
+.delete-dialog blockquote { margin: 16px 0 0; padding: 12px 14px; border-left: 3px solid #d7ddd6; background: #f7f8f5; color: #4a524c; font: 600 14px/1.45 Manrope; }
 .question-copy { font: 600 17px/1.5 Manrope; max-width: 760px; letter-spacing: -.2px; margin: 12px 0 13px; color: #292e29; }
 .author-row { display: flex; align-items: center; color: #888c87; font-size: 11px; gap: 7px; }
 .avatar, .mini-avatar { display: grid; place-items: center; border-radius: 50%; background: #e9e8e1; color: #61655f; font-weight: 700; }

@@ -66,6 +66,7 @@ type Mutation {
   castVote(input: CastVoteInput!): Question! @aws_cognito_user_pools @aws_api_key
   addComment(input: AddCommentInput!): Comment! @aws_cognito_user_pools @aws_api_key
   addOfficialReply(input: AddOfficialReplyInput!): Question! @aws_cognito_user_pools
+  deleteQuestion(boardId: ID!, questionId: ID!): Question! @aws_cognito_user_pools
   selectQuestion(boardId: ID!, questionId: ID): Board! @aws_cognito_user_pools
   assignModerator(boardId: ID!, userId: ID!): BoardMember! @aws_cognito_user_pools
   inviteUser(boardId: ID!, email: AWSEmail!): BoardMember! @aws_cognito_user_pools
@@ -83,7 +84,7 @@ type Query {
 }
 
 type Subscription {
-  questionChanged(boardId: ID!): Question @aws_subscribe(mutations: ["createQuestion", "castVote", "addOfficialReply"])
+  questionChanged(boardId: ID!): Question @aws_subscribe(mutations: ["createQuestion", "castVote", "addOfficialReply", "deleteQuestion"])
   commentAdded(boardId: ID!): Comment @aws_subscribe(mutations: ["addComment"])
   presentationChanged(boardId: ID!): Board @aws_subscribe(mutations: ["selectQuestion"])
 }

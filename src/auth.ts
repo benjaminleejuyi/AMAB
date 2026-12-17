@@ -21,7 +21,7 @@ declare global {
 export const appConfig = (): AppConfig => window.__AMA_BOARD_CONFIG__ ?? {}
 const tokenPayload = (token: string) => JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
 const tokenGroups = (token: string): string[] => tokenPayload(token)['cognito:groups'] ?? []
-const participantId = () => {
+export const getParticipantId = () => {
   let id = localStorage.getItem('ama-board-participant')
   if (!id) { id = crypto.randomUUID(); localStorage.setItem('ama-board-participant', id) }
   return id
@@ -32,7 +32,7 @@ async function graphQL<T>(query: string, variables: Record<string, unknown>, idT
   if (!config.appSyncEndpoint) throw new Error('AppSync has not been configured for this deployment.')
   const authorization: Record<string, string> = idToken ? { Authorization: idToken } : config.appSyncApiKey ? { 'x-api-key': config.appSyncApiKey } : {}
   const response = await fetch(config.appSyncEndpoint, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-participant-id': participantId(), ...authorization },
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-participant-id': getParticipantId(), ...authorization },
     body: JSON.stringify({ query, variables }),
   })
   const payload = await response.json()
@@ -130,6 +130,7 @@ export const postQuestion = async (boardId: string, body: string, category: stri
 export const voteQuestion = async (boardId: string, questionId: string, value: number, token?: string) => (await graphQL<{ castVote: PersistedQuestion }>('mutation Vote($input: CastVoteInput!) { castVote(input: $input) { id upvotes downvotes updatedAt } }', { input: { boardId, questionId, value } }, token)).castVote
 export const commentOnQuestion = async (boardId: string, questionId: string, body: string, token?: string) => (await graphQL<{ addComment: PersistedComment }>('mutation Comment($input: AddCommentInput!) { addComment(input: $input) { id questionId authorDisplayName body createdAt } }', { input: { boardId, questionId, body } }, token)).addComment
 export const addOfficialReply = async (boardId: string, questionId: string, body: string, token: string) => (await graphQL<{ addOfficialReply: PersistedQuestion }>('mutation OfficialReply($input: AddOfficialReplyInput!) { addOfficialReply(input: $input) { id status updatedAt officialReply { body authorDisplayName createdAt } } }', { input: { boardId, questionId, body } }, token)).addOfficialReply
+export const deleteQuestion = async (boardId: string, questionId: string, token: string) => (await graphQL<{ deleteQuestion: PersistedQuestion }>('mutation DeleteQuestion($boardId: ID!, $questionId: ID!) { deleteQuestion(boardId: $boardId, questionId: $questionId) { id boardId status } }', { boardId, questionId }, token)).deleteQuestion
 export const presentQuestion = async (boardId: string, questionId: string | null, token: string) => (await graphQL<{ selectQuestion: PersistedBoard }>('mutation Present($boardId: ID!, $questionId: ID) { selectQuestion(boardId: $boardId, questionId: $questionId) { id presentedQuestionId } }', { boardId, questionId }, token)).selectQuestion
 export const saveBoard = async (input: Record<string, unknown>, token: string) => (await graphQL<{ updateBoard: PersistedBoard }>('mutation SaveBoard($input: UpdateBoardInput!) { updateBoard(input: $input) { id title description visibility postingPolicy votingMode commentsEnabled visibleVoteTotals anonymousPosting categories } }', { input }, token)).updateBoard
 export const deleteBoard = async (id: string, token: string) => (await graphQL<{ deleteBoard: PersistedBoard }>('mutation DeleteBoard($id: ID!) { deleteBoard(id: $id) { id title } }', { id }, token)).deleteBoard
