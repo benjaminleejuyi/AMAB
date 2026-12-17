@@ -21,7 +21,7 @@ declare global {
 export const appConfig = (): AppConfig => window.__AMA_BOARD_CONFIG__ ?? {}
 const tokenPayload = (token: string) => JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')))
 const tokenGroups = (token: string): string[] => tokenPayload(token)['cognito:groups'] ?? []
-const participantId = () => {
+export const getParticipantId = () => {
   let id = localStorage.getItem('ama-board-participant')
   if (!id) { id = crypto.randomUUID(); localStorage.setItem('ama-board-participant', id) }
   return id
@@ -32,7 +32,7 @@ async function graphQL<T>(query: string, variables: Record<string, unknown>, idT
   if (!config.appSyncEndpoint) throw new Error('AppSync has not been configured for this deployment.')
   const authorization: Record<string, string> = idToken ? { Authorization: idToken } : config.appSyncApiKey ? { 'x-api-key': config.appSyncApiKey } : {}
   const response = await fetch(config.appSyncEndpoint, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-participant-id': participantId(), ...authorization },
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-participant-id': getParticipantId(), ...authorization },
     body: JSON.stringify({ query, variables }),
   })
   const payload = await response.json()

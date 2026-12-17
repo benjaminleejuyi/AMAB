@@ -5,10 +5,11 @@ import {
   Send, Settings, Share2, ShieldCheck, Sparkles, Trash2, UserCog, X,
 } from 'lucide-react'
 import type { Question, QuestionCategory } from './types'
-import { addOfficialReply, commentOnQuestion, completeNewPassword, createBoard, deleteBoard, deleteQuestion, getBoard, getMySettings, getOrganizationSettings, getQuestions, inviteOrganizationUser, inviteUser, listBoards, listUsers, NewPasswordRequiredError, postQuestion, presentQuestion, readSession, saveBoard, saveMySettings, saveOrganizationSettings, setUserAdmin, setUserModerator, signIn, signOut, voteQuestion, type AuthSession, type BoardSummary, type OrganizationUser, type PersistedQuestion } from './auth'
+import { addOfficialReply, commentOnQuestion, completeNewPassword, createBoard, deleteBoard, deleteQuestion, getBoard, getMySettings, getOrganizationSettings, getParticipantId, getQuestions, inviteOrganizationUser, inviteUser, listBoards, listUsers, NewPasswordRequiredError, postQuestion, presentQuestion, readSession, saveBoard, saveMySettings, saveOrganizationSettings, setUserAdmin, setUserModerator, signIn, signOut, voteQuestion, type AuthSession, type BoardSummary, type OrganizationUser, type PersistedQuestion } from './auth'
 import { downloadBoardReport, type ReportOptions } from './pdf'
 import { qrSvg } from './qr'
 import { initialQuestions } from './data'
+import { cutePseudonym } from './pseudonym'
 import { formatRelativeTime } from './time'
 
 type SortMode = 'Top' | 'Newest' | 'Oldest'
@@ -121,7 +122,8 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
   const [questionToDelete, setQuestionToDelete] = useState<Question | null>(null)
   const [deleteQuestionStatus, setDeleteQuestionStatus] = useState('')
   const [reportOptions, setReportOptions] = useState<ReportOptions>({ officialReplies: true, comments: true, votes: true, authors: true })
-  const initials = session?.email.slice(0, 2).toUpperCase() ?? 'GU'
+  const participantAlias = useMemo(() => cutePseudonym(isDemo ? 'demo-participant' : getParticipantId()), [isDemo])
+  const initials = session?.email.slice(0, 2).toUpperCase() ?? participantAlias.split(' ').map(word => word[0]).join('').slice(0, 2)
   const boardUrl = `${window.location.origin}/boards/${boardId}`
   const boardQr = useMemo(() => qrSvg(boardUrl), [boardUrl])
   const sessionIsAdmin = session?.groups.includes('Admins') ?? false
@@ -183,7 +185,7 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
 
   const submitQuestion = async () => {
     if (!newQuestion.trim()) return
-    if (isDemo) { setQuestions(current => [{ id: crypto.randomUUID(), author: 'Helpful Heron', avatar: 'HH', body: newQuestion.trim(), category: newCategory, status: 'Open', upvotes: 0, downvotes: 0, viewerVote: 0, comments: [], createdAt: Date.now() }, ...current]); setNewQuestion(''); setComposerOpen(false); return }
+    if (isDemo) { setQuestions(current => [{ id: crypto.randomUUID(), author: participantAlias, avatar: participantAlias.split(' ').map(word => word[0]).join('').slice(0, 2), body: newQuestion.trim(), category: newCategory, status: 'Open', upvotes: 0, downvotes: 0, viewerVote: 0, comments: [], createdAt: Date.now() }, ...current]); setNewQuestion(''); setComposerOpen(false); return }
     try {
       const saved = await postQuestion(boardId, newQuestion.trim(), newCategory, session?.idToken)
       setQuestions(current => [toQuestion(saved), ...current]); setNewQuestion(''); setComposerOpen(false)
@@ -271,7 +273,7 @@ function BoardPage({ boardId, navigate, session }: { boardId: string, navigate: 
 
       {composerOpen && <div className="modal-backdrop" onMouseDown={() => setComposerOpen(false)}><section className="composer" role="dialog" aria-modal="true" aria-labelledby="ask-title" onMouseDown={event => event.stopPropagation()}>
         <button className="modal-close" onClick={() => setComposerOpen(false)} aria-label="Close"><X size={20} /></button>
-        <span className="composer-icon"><MessageCircle size={22} /></span><h2 id="ask-title">Ask a question</h2><p>Share what’s on your mind. You’ll appear as <b>Helpful Heron</b>.</p>
+        <span className="composer-icon"><MessageCircle size={22} /></span><h2 id="ask-title">Ask a question</h2><p>Share what’s on your mind. You’ll appear as <b>{participantAlias}</b>.</p>
         <textarea autoFocus maxLength={280} value={newQuestion} onChange={event => setNewQuestion(event.target.value)} placeholder="What would you like to ask?" />
         <div className="composer-footer"><select value={newCategory} onChange={event => setNewCategory(event.target.value)}>{boardCategories.map(item => <option key={item}>{item}</option>)}</select><span>{newQuestion.length}/280</span><button onClick={submitQuestion}>Post question <ArrowUp size={17} /></button></div>
       </section></div>}

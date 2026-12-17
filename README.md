@@ -1,6 +1,6 @@
 # AMA Board
 
-A serverless, single-organization AMA board prototype. Participants can submit questions under a random pseudonym, vote, comment, filter the board, and display a selected question in presentation mode.
+A serverless, single-organization AMA board prototype. Participants can submit questions under a cute Padlet-style pseudonym (adjective + noun, stable per browser), vote, comment, filter the board, and display a selected question in presentation mode.
 
 **Production hostname:** [https://ama.anyhowonly.com](https://ama.anyhowonly.com)
 

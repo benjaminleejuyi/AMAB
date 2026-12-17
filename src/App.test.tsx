@@ -52,6 +52,8 @@ describe('AMA board', () => {
     render(<App />)
     await screen.findByText('What should we focus on?')
     fireEvent.click(screen.getByRole('button', { name: /ask a question/i }))
+    expect(screen.getByText(/you’ll appear as/i).textContent).toMatch(/You’ll appear as [A-Z][a-z]+ [A-Z][a-z]+/)
+    expect(screen.queryByText(/Guest [0-9A-F]{6}/i)).not.toBeInTheDocument()
     fireEvent.change(screen.getByPlaceholderText('What would you like to ask?'), { target: { value: 'Can we have a volunteering day?' } })
     fireEvent.click(screen.getByRole('button', { name: /post question/i }))
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, options]) => {

@@ -11,6 +11,8 @@ from decimal import Decimal
 import boto3
 from boto3.dynamodb.conditions import Attr, Key
 
+from pseudonyms import cute_pseudonym
+
 TABLE_NAME = os.environ["TABLE_NAME"]
 USER_POOL_ID = os.environ["USER_POOL_ID"]
 table = boto3.resource("dynamodb").Table(TABLE_NAME)
@@ -342,7 +344,8 @@ def create_question(args: dict, participant_id: str, authenticated: bool, organi
     if not board.get("anonymousPosting", True) and not data.get("identifyAs"):
         raise PermissionError("This board requires an identified display name")
     question_id = str(uuid.uuid4())
-    pseudonym = data.get("identifyAs") or f"Guest {participant_id[-6:].upper()}"
+    identify_as = (data.get("identifyAs") or "").strip()
+    pseudonym = identify_as or cute_pseudonym(participant_id)
     item = {
         "PK": f"BOARD#{data['boardId']}", "SK": f"QUESTION#{now}#{question_id}",
         "entity": "QUESTION", "id": question_id, "boardId": data["boardId"], "body": data["body"],
@@ -433,7 +436,7 @@ def add_comment(args: dict, participant_id: str) -> dict:
     question = _find_question(data["boardId"], data["questionId"])
     if question["status"] in {"ANSWERED", "ARCHIVED"}:
         raise PermissionError("Comments are closed for answered questions")
-    comment = {"id": str(uuid.uuid4()), "questionId": data["questionId"], "body": data["body"], "authorDisplayName": f"Guest {participant_id[-6:].upper()}", "createdAt": now}
+    comment = {"id": str(uuid.uuid4()), "questionId": data["questionId"], "body": data["body"], "authorDisplayName": cute_pseudonym(participant_id), "createdAt": now}
     table.update_item(Key={"PK": question["PK"], "SK": question["SK"]}, UpdateExpression="SET comments = list_append(if_not_exists(comments, :empty), :comment), updatedAt = :now", ExpressionAttributeValues={":empty": [], ":comment": [comment], ":now": now})
     return comment
 
