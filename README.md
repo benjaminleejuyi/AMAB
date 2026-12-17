@@ -7,7 +7,7 @@ A serverless, single-organization AMA board prototype. Participants can submit q
 ## Run locally
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -56,7 +56,7 @@ Deploy a development stack with:
 ./scripts/deploy.sh dev
 ```
 
-The first deployment uses `npm install` when the repository does not yet contain a `package-lock.json`; subsequent deployments use the reproducible `npm ci` path once that generated lockfile has been committed. If the first deployment creates `package-lock.json`, commit it to the repository before the next deployment.
+Deployments use `npm ci` against the committed `package-lock.json` for reproducible installs. If the lockfile is missing, `scripts/deploy.sh` falls back to `npm install`.
 
 The deployment script does not hard-code or preflight a local Python executable. SAM reads the Lambda runtime from the infrastructure template. If the matching interpreter is not installed locally and a container runtime is available, run the deployment with `SAM_BUILD_USE_CONTAINER=true` to make SAM build in its runtime container.
 
