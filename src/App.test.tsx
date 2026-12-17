@@ -152,6 +152,44 @@ describe('AMA board', () => {
     expect(screen.queryByText('18 min ago')).not.toBeInTheDocument()
   })
 
+  it('shows upvote and downvote controls when the board allows both', async () => {
+    window.history.replaceState({}, '', '/boards/all-company')
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Upvote' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Downvote' })).toBeInTheDocument()
+  })
+
+  it('hides the downvote control when the board is upvote-only', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (_url: string, options: RequestInit) => {
+      const query = JSON.parse(String(options.body)).query as string
+      const question = { id: 'q1', boardId: 'all-company', body: 'What should we focus on?', authorDisplayName: 'Helpful Heron', category: 'Strategy', status: 'OPEN', upvotes: 4, downvotes: 0, comments: [], createdAt: new Date().toISOString() }
+      const data = query.includes('query Board') ? { getBoard: { id: 'all-company', title: 'Ask the leadership team', description: 'Demo', visibility: 'PUBLIC', postingPolicy: 'ANYONE', votingMode: 'UPVOTE', commentsEnabled: true, visibleVoteTotals: true, anonymousPosting: true, categories: ['Strategy', 'Product', 'Culture', 'People'], canModerate: false } }
+        : query.includes('query Questions') ? { listQuestions: { items: [question] } }
+          : {}
+      return { ok: true, json: async () => ({ data }) }
+    }))
+    window.history.replaceState({}, '', '/boards/all-company')
+    render(<App />)
+    expect(await screen.findByRole('button', { name: 'Upvote' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Downvote' })).not.toBeInTheDocument()
+  })
+
+  it('hides vote controls when voting is disabled on the board', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockImplementation(async (_url: string, options: RequestInit) => {
+      const query = JSON.parse(String(options.body)).query as string
+      const question = { id: 'q1', boardId: 'all-company', body: 'What should we focus on?', authorDisplayName: 'Helpful Heron', category: 'Strategy', status: 'OPEN', upvotes: 4, downvotes: 0, comments: [], createdAt: new Date().toISOString() }
+      const data = query.includes('query Board') ? { getBoard: { id: 'all-company', title: 'Ask the leadership team', description: 'Demo', visibility: 'PUBLIC', postingPolicy: 'ANYONE', votingMode: 'NONE', commentsEnabled: true, visibleVoteTotals: true, anonymousPosting: true, categories: ['Strategy', 'Product', 'Culture', 'People'], canModerate: false } }
+        : query.includes('query Questions') ? { listQuestions: { items: [question] } }
+          : {}
+      return { ok: true, json: async () => ({ data }) }
+    }))
+    window.history.replaceState({}, '', '/boards/all-company')
+    render(<App />)
+    expect(await screen.findByText('What should we focus on?')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Upvote' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Downvote' })).not.toBeInTheDocument()
+  })
+
   it('lets an administrator delete a question from the options menu', async () => {
     window.history.replaceState({}, '', '/boards/all-company')
     sessionStorage.setItem('ama-board-session', JSON.stringify({ accessToken: 'access', idToken, email: 'admin@example.com', groups: ['Admins'] }))
